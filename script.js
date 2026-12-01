@@ -1,6 +1,8 @@
 const API_BASE_URL = "";
 const REQUEST_TIMEOUT_MS = 2500;
 const STATUS_POLL_INTERVAL_MS = 3000;
+const BRAKE_DURATION_MS = 1000; // Reverse motor for 1 second
+const DEFAULT_BRAKE_SPEED = 180; // Fallback PWM if slider is at 0
 
 const connectionBadge = document.getElementById("connection-badge");
 const connectionText = document.getElementById("connection-text");
@@ -10,19 +12,21 @@ const motorStateEl = document.getElementById("motor-state");
 const speedValueEl = document.getElementById("speed-value");
 const speedSlider = document.getElementById("speed-slider");
 const btnForward = document.getElementById("btn-forward");
+const btnBrake = document.getElementById("btn-brake");
 const btnStop = document.getElementById("btn-stop");
 const statusMessageEl = document.getElementById("status-message");
 
 const state = {
   connected: false,
   mockMode: false,
-  motor: "stopped", // "forward" | "stopped"
+  motor: "stopped", // "forward" | "braking" | "stopped"
   speed: 0,
   isDraggingSlider: false,
-  isCheckingStatus: false
+  isCheckingStatus: false,
+  isBraking: false,
+  brakeTimerId: null
 };
 
-// Simulated ESP32-C3 state used when Mock Mode is enabled
 const mockDevice = {
   connected: true,
   motor: "stopped",
@@ -49,11 +53,40 @@ function updateConnectionUI(isConnected) {
 }
 
 function updateMotorUI(motorState) {
-  const normalizedState = motorState === "forward" ? "forward" : "stopped";
+  let normalizedState = "stopped";
+  if (motorState === "forward" || motorState === "braking") {
+    normalizedState = motorState;
+  }
   state.motor = normalizedState;
 
-  motorStateEl.textContent = normalizedState === "forward" ? "Forward" : "Stopped";
+  motorStateEl.classList.remove("forward", "braking");
+
+  if (normalizedState === "forward") {
+    motorStateEl.textContent = "Forward";
+    motorStateEl.classList.add("forward");
+  } else if (normalizedState === "braking") {
+    motorStateEl.textContent = "Braking...";
+    motorStateEl.classList.add("braking");
+  } else {
+    motorStateEl.textContent = "Stopped";
+  }
+
   btnForward.classList.toggle("active", normalizedState === "forward");
+  btnBrake.classList.toggle("active", normalizedState === "braking");
+}
+
+function setBrakeLock(locked) {
+  state.isBraking = locked;
+  btnForward.disabled = locked;
+  btnBrake.disabled = locked;
+}
+
+function clearBrakeTimer() {
+  if (state.brakeTimerId !== null) {
+    clearTimeout(state.brakeTimerId);
+    state.brakeTimerId = null;
+  }
+  setBrakeLock(false);
 }
 
 function updateSliderVisual(speed) {
@@ -71,7 +104,7 @@ function updateSpeedDisplay(speed) {
 
 function showMessage(message, type = "") {
   statusMessageEl.textContent = message;
-  statusMessageEl.classList.remove("error", "success");
+  statusMessageEl.classList.remove("error", "success", "warning");
   if (type) {
     statusMessageEl.classList.add(type);
   }
@@ -93,12 +126,15 @@ async function fetchWithTimeout(url, options = {}) {
 }
 
 async function sendMotorCommand(command, speed) {
+  if (command === "stop") {
+    clearBrakeTimer();
+  }
+
   const payload = {
     command: command,
     speed: command === "stop" ? 0 : Number(speed)
   };
 
-  // --- MOCK MODE SIMULATION ---
   if (state.mockMode) {
     mockDevice.motor = command === "stop" ? "stopped" : "forward";
     mockDevice.speed = payload.speed;
@@ -149,7 +185,95 @@ async function sendMotorCommand(command, speed) {
   }
 }
 
+async function sendBrakeCommand() {
+  if (state.isBraking) return;
+
+  const sliderSpeed = Number(speedSlider.value);
+  const brakeSpeed = sliderSpeed > 0 ? sliderSpeed : DEFAULT_BRAKE_SPEED;
+
+  const payload = {
+    command: "brake",
+    speed: brakeSpeed,
+    duration: BRAKE_DURATION_MS
+  };
+
+  // --- MOCK MODE SIMULATION ---
+  if (state.mockMode) {
+    clearBrakeTimer();
+    setBrakeLock(true);
+
+    mockDevice.motor = "braking";
+    mockDevice.speed = brakeSpeed;
+
+    updateConnectionUI(false);
+    updateMotorUI("braking");
+    updateSpeedDisplay(brakeSpeed);
+    showMessage(
+      `[MOCK] BRAKE active: reversing motor for ${BRAKE_DURATION_MS / 1000}s (PWM: ${brakeSpeed})...`,
+      "warning"
+    );
+    console.log("[MOCK] POST /api/motor ->", JSON.stringify(payload));
+
+    state.brakeTimerId = setTimeout(() => {
+      state.brakeTimerId = null;
+      setBrakeLock(false);
+
+      mockDevice.motor = "stopped";
+      mockDevice.speed = 0;
+
+      updateMotorUI("stopped");
+      updateSpeedDisplay(0);
+      showMessage("[MOCK] Brake complete. Train stopped.", "success");
+      console.log("[MOCK] Brake finished (1000ms) -> Motor stopped.");
+    }, BRAKE_DURATION_MS);
+
+    return;
+  }
+
+  // --- REAL ESP32-C3 REQUEST ---
+  setBrakeLock(true);
+
+  try {
+    const response = await fetchWithTimeout(`${API_BASE_URL}/api/motor`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    updateConnectionUI(true);
+    updateMotorUI("braking");
+    updateSpeedDisplay(brakeSpeed);
+    showMessage(
+      `BRAKE command sent: reversing motor for ${BRAKE_DURATION_MS / 1000}s (PWM: ${brakeSpeed})...`,
+      "warning"
+    );
+
+    state.brakeTimerId = setTimeout(() => {
+      state.brakeTimerId = null;
+      setBrakeLock(false);
+      updateMotorUI("stopped");
+      updateSpeedDisplay(0);
+      showMessage("Brake complete. Train stopped.", "success");
+      checkStatus();
+    }, BRAKE_DURATION_MS);
+  } catch (error) {
+    clearBrakeTimer();
+    updateConnectionUI(false);
+    updateMotorUI("stopped");
+    showMessage("Failed to send BRAKE command: Lost connection to ESP32-C3.", "error");
+    console.error("POST /api/motor (brake) error:", error);
+  }
+}
+
 async function checkStatus() {
+  if (state.isBraking) return;
+
   if (state.mockMode) {
     updateConnectionUI(false);
     updateMotorUI(mockDevice.motor);
@@ -202,6 +326,7 @@ async function checkStatus() {
 }
 
 function setMockMode(enabled) {
+  clearBrakeTimer();
   state.mockMode = enabled;
   mockBanner.hidden = !enabled;
 
@@ -221,6 +346,7 @@ function setMockMode(enabled) {
     checkStatus();
   }
 }
+
 
 mockModeToggle.addEventListener("change", () => {
   setMockMode(mockModeToggle.checked);
@@ -258,11 +384,16 @@ btnForward.addEventListener("click", () => {
   sendMotorCommand("forward", Number(speedSlider.value));
 });
 
+btnBrake.addEventListener("click", () => {
+  sendBrakeCommand();
+});
+
 btnStop.addEventListener("click", () => {
   updateSpeedDisplay(0);
   sendMotorCommand("stop", 0);
 });
 
+// --- INITIALIZE ---
 updateSliderVisual(0);
 checkStatus();
 setInterval(checkStatus, STATUS_POLL_INTERVAL_MS);

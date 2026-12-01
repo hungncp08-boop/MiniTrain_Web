@@ -18,9 +18,9 @@
       </div>
     </header>
 
-    <!-- Mock Mode Warning Banner (enabled in Stage 5) -->
+    <!-- Mock Mode Warning Banner -->
     <div id="mock-banner" class="mock-banner" hidden>
-      MOCK MODE: Simulating interface (not connected to ESP32-C3)
+      MOCK MODE: Simulating interface (not connected to real ESP32-C3)
     </div>
 
     <!-- Main Controller Panel -->
@@ -63,14 +63,25 @@
         </div>
       </section>
 
-      <!-- Action Buttons: Forward & Stop -->
+      <!-- Action Buttons: Forward, Brake (1s Reverse) & Stop -->
       <section class="control-section action-buttons">
-        <button id="btn-forward" class="btn btn-forward" type="button">
-          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M5 5l7 7-7 7M13 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          <span>FORWARD</span>
-        </button>
+        <div class="primary-actions">
+          <button id="btn-forward" class="btn btn-forward" type="button">
+            <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 5l7 7-7 7M13 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>FORWARD</span>
+          </button>
+
+          <button id="btn-brake" class="btn btn-brake" type="button">
+            <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/>
+              <path d="M5 7a9 9 0 0 0 0 10M19 7a9 9 0 0 1 0 10M12 9v3.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              <circle cx="12" cy="15.2" r="1.1" fill="currentColor"/>
+            </svg>
+            <span>BRAKE</span>
+          </button>
+        </div>
 
         <button id="btn-stop" class="btn btn-stop" type="button">
           <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
